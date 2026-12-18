@@ -12,41 +12,40 @@ Cocok buat kamu yang jualan aplikasi, script, tools, atau produk digital lain da
 - **Masa aktif** — atur dalam hari, atau lifetime (selamanya)
 - **Batas device** — satu lisensi bisa dibatasi 1 device, 2 device, dan seterusnya; device baru teraktivasi otomatis saat validasi pertama
 - **Validasi publik** — endpoint `POST /api/v1/validate` untuk dipanggil aplikasi klien, dilengkapi rate limit
-- **Revoke & perpanjang** — cabut lisensi kapan saja, perpanjang masa aktif tanpa ganti key
+- **Revoke & perpanjang** — cabut lisensi kapan saja, perpanjang masa aktif tanpa ganti key (termasuk lisensi yang sudah expired)
 - **Deaktivasi device** — bebaskan slot device dari dashboard atau dari aplikasi klien
 - **Statistik** — total, aktif, expired, dicabut, dan aktivasi per produk
 
 ## Teknologi
 
-- Node.js >= 22 (memakai SQLite bawaan `node:sqlite`, tanpa dependency native)
-- Express 5
-- JWT (`jsonwebtoken`) + bcrypt (`bcryptjs`)
+- PHP >= 8.1 murni, **tanpa framework dan tanpa dependency Composer**
+- PDO SQLite untuk database
+- JWT HS256 (HMAC) dan `password_hash()` bawaan PHP
 
-## Cara Install & Jalan
+## Cara Jalan
 
 ```bash
 git clone https://github.com/rafiedotid/license-key-api.git
 cd license-key-api
-npm install
-cp .env.example .env   # lalu edit JWT_SECRET di dalamnya
-npm start
+cp .env.example .env   # lalu edit APP_SECRET di dalamnya
+php -S localhost:8000 -t public public/index.php
 ```
 
-Server jalan di `http://localhost:3000`. Database SQLite (`data.db`) dibuat otomatis saat pertama jalan.
+Server jalan di `http://localhost:8000`. Database SQLite (`data/license.db`) dibuat otomatis saat pertama jalan. Di shared hosting, arahkan document root ke folder `public/`.
 
 Jalankan tes end-to-end (server sungguhan + panggilan API beneran):
 
 ```bash
-npm test
+RATE_LIMIT_MAX=25 DB_PATH=/tmp/license-test.db php -S localhost:8123 -t public public/index.php &
+BASE_URL=http://localhost:8123 php test/e2e.php
 ```
 
 ## Konfigurasi (.env)
 
 | Variabel | Default | Keterangan |
 |---|---|---|
-| `PORT` | `3000` | Port server |
-| `JWT_SECRET` | — | Secret penandatangan JWT. **Wajib diganti di production** |
-| `DB_PATH` | `./data.db` | Path file database SQLite |
+| `APP_SECRET` | — | Secret penandatangan JWT. **Wajib diganti di production** |
+| `DB_PATH` | `data/license.db` | Path file database SQLite |
 | `RATE_LIMIT_MAX` | `60` | Maks request per menit ke endpoint publik per API key + IP |
 
 ## Dokumentasi Endpoint
@@ -136,7 +135,7 @@ Response `201`:
       "max_devices": 2,
       "devices_used": 0,
       "note": "Order #123 - Budi",
-      "expires_at": "2027-12-18T00:00:00.000Z",
+      "expires_at": "2027-12-18T00:00:00Z",
       "days_remaining": 365
     }
   ]
@@ -196,7 +195,7 @@ Response valid:
   "product": { "id": 1, "name": "Aplikasi Pro" },
   "license_key": "K7PX-9QMD-4RWT-8HZN",
   "note": "Order #123 - Budi",
-  "expires_at": "2027-12-18T00:00:00.000Z",
+  "expires_at": "2027-12-18T00:00:00Z",
   "days_remaining": 365,
   "max_devices": 2,
   "devices_used": 1
@@ -224,27 +223,32 @@ Content-Type: application/json
 
 ## Contoh Integrasi dari Aplikasi Klien
 
-```js
-async function cekLisensi(licenseKey, deviceId) {
-  const res = await fetch('https://lisensi.domainmu.com/api/v1/validate', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-API-Key': 'lk_9f2c...', // API key kamu
-    },
-    body: JSON.stringify({
-      license_key: licenseKey,
-      device_id: deviceId,
-      device_name: 'Nama Perangkat',
-    }),
-  });
-  const data = await res.json();
-  if (data.valid) {
-    console.log(`Lisensi aktif, sisa ${data.days_remaining ?? 'selamanya'} hari`);
-    return true;
-  }
-  console.log('Lisensi tidak valid:', data.reason);
-  return false;
+```php
+function cekLisensi(string $licenseKey, string $deviceId): bool
+{
+    $ch = curl_init('https://lisensi.domainmu.com/api/v1/validate');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_POST => true,
+        CURLOPT_HTTPHEADER => [
+            'Content-Type: application/json',
+            'X-API-Key: lk_9f2c...', // API key kamu
+        ],
+        CURLOPT_POSTFIELDS => json_encode([
+            'license_key' => $licenseKey,
+            'device_id' => $deviceId,
+            'device_name' => gethostname(),
+        ]),
+    ]);
+    $data = json_decode(curl_exec($ch), true);
+    curl_close($ch);
+
+    if (!empty($data['valid'])) {
+        echo 'Lisensi aktif, sisa ' . ($data['days_remaining'] ?? 'selamanya') . " hari\n";
+        return true;
+    }
+    echo 'Lisensi tidak valid: ' . ($data['reason'] ?? 'unknown') . "\n";
+    return false;
 }
 ```
 

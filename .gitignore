@@ -1,5 +1,6 @@
-node_modules/
+.env
 *.db
 *.db-wal
 *.db-shm
-.env
+data/*.db
+vendor/
